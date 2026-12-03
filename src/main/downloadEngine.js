@@ -2059,7 +2059,7 @@ class DownloadEngine extends EventEmitter {
     const task = this.tasks.get(taskId);
     if (!task || task.status === 'COMPLETED') return false;
 
-    if (task.isTorrent) {
+    if (task.isTorrent || task.isMedia) {
       task.status = 'QUEUED';
       task.error = null;
       task.updatedAt = new Date().toISOString();

@@ -19,12 +19,20 @@ import {
   Layers,
   Globe,
   CalendarClock,
-  ScrollText
+  ScrollText,
+  PauseCircle
 } from 'lucide-react';
 import Logo from './Logo';
 
-export default function WhatsNewModal({ open, onClose, version = '1.5.0' }) {
+export default function WhatsNewModal({ open, onClose, version = '1.5.1' }) {
   const highlights = [
+    {
+      icon: PauseCircle,
+      title: 'Media Downloader Pause & Stop Fix',
+      description:
+        'Fixed an issue on Windows where pausing or stopping a media download left spawned yt-dlp and ffmpeg child processes running in the background. Pausing, cancelling, and resuming media tasks now cleanly terminate the entire process tree and prevent stale progress updates.',
+      badge: 'v1.5.1 Fix'
+    },
     {
       icon: CalendarClock,
       title: 'Download Scheduler & Queue Automation',
@@ -102,7 +110,7 @@ export default function WhatsNewModal({ open, onClose, version = '1.5.0' }) {
         <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--theme-secondary-subtle)] border border-[var(--theme-border-accent)] text-xs text-[var(--theme-text-primary)]">
           <Sparkles className="w-4 h-4 text-[var(--theme-primary)] shrink-0" />
           <span>
-            Voltrex Loader has been upgraded to <strong>v{version}</strong> with the new IDM-style Download Scheduler, in-app activity logging, and automated media engine enhancements!
+            Voltrex Loader has been upgraded to <strong>v{version}</strong> with a Windows media pause/stop process-tree fix, the IDM-style Download Scheduler, in-app activity logging, and automated media engine enhancements!
           </span>
         </div>
 
