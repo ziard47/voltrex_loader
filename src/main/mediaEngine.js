@@ -1,7 +1,7 @@
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const fs = require('node:fs');
-const { spawn, execSync, execFile } = require('node:child_process');
+const { spawn, execSync, execFile, execFileSync } = require('node:child_process');
 const https = require('node:https');
 const http = require('node:http');
 
@@ -1055,6 +1055,9 @@ class MediaEngine extends EventEmitter {
    */
   async startMediaDownload(task) {
     const ytDlp = await this.findYtDlp();
+    if (task.status === 'PAUSED' || task.status === 'CANCELLED') {
+      return;
+    }
     const ffmpegPath = this.findFfmpeg();
 
     const isAudioOnly = Boolean(task.audioOnly);
@@ -1102,9 +1105,16 @@ class MediaEngine extends EventEmitter {
 
     console.log(`[MediaEngine] Starting media download: ${ytDlp} ${args.join(' ')}`);
 
+    if (this.activeProcesses.has(task.id)) {
+      this.killProcessTree(this.activeProcesses.get(task.id), 'SIGKILL');
+      this.activeProcesses.delete(task.id);
+    }
+
     const proc = spawn(ytDlp, args, {
       cwd: task.savePath,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32'
     });
 
     this.activeProcesses.set(task.id, proc);
@@ -1114,6 +1124,9 @@ class MediaEngine extends EventEmitter {
     let finalDetectedFilePath = null;
 
     proc.stdout.on('data', (chunk) => {
+      if (proc._voltrexStopped || task.status === 'PAUSED' || task.status === 'CANCELLED') {
+        return;
+      }
       const text = chunk.toString();
       const lines = text.split(/\r?\n/);
 
@@ -1182,13 +1195,18 @@ class MediaEngine extends EventEmitter {
     });
 
     proc.stderr.on('data', (chunk) => {
+      if (proc._voltrexStopped || task.status === 'PAUSED' || task.status === 'CANCELLED') {
+        return;
+      }
       stderrBuffer += chunk.toString();
     });
 
     proc.on('close', (code) => {
-      this.activeProcesses.delete(task.id);
+      if (this.activeProcesses.get(task.id) === proc) {
+        this.activeProcesses.delete(task.id);
+      }
 
-      if (task.status === 'PAUSED' || task.status === 'CANCELLED') {
+      if (proc._voltrexStopped || task.status === 'PAUSED' || task.status === 'CANCELLED') {
         return;
       }
 
@@ -1235,7 +1253,12 @@ class MediaEngine extends EventEmitter {
     });
 
     proc.on('error', (err) => {
-      this.activeProcesses.delete(task.id);
+      if (this.activeProcesses.get(task.id) === proc) {
+        this.activeProcesses.delete(task.id);
+      }
+      if (proc._voltrexStopped || task.status === 'PAUSED' || task.status === 'CANCELLED') {
+        return;
+      }
       task.status = 'ERROR';
       task.error = err.message;
       task.speed = 0;
@@ -1245,15 +1268,52 @@ class MediaEngine extends EventEmitter {
   }
 
   /**
+   * Terminate a spawned media download process and its entire child process tree
+   * (e.g. PyInstaller yt-dlp child processes and spawned ffmpeg instances).
+   */
+  killProcessTree(proc, signal = 'SIGTERM', sync = false) {
+    if (!proc) return;
+    proc._voltrexStopped = true;
+    const pid = proc.pid;
+    if (!pid) {
+      try { proc.kill(signal); } catch {}
+      return;
+    }
+
+    if (process.platform === 'win32') {
+      if (sync) {
+        try {
+          execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+        } catch {
+          try { proc.kill('SIGKILL'); } catch {}
+        }
+      } else {
+        execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, (err) => {
+          if (err) {
+            try { proc.kill('SIGKILL'); } catch {}
+          }
+        });
+      }
+      return;
+    }
+
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      try {
+        proc.kill(signal);
+      } catch {}
+    }
+  }
+
+  /**
    * Pause an active media download process
    */
   pauseMedia(taskId) {
     const proc = this.activeProcesses.get(taskId);
     if (proc) {
-      try {
-        proc.kill('SIGTERM');
-      } catch {}
       this.activeProcesses.delete(taskId);
+      this.killProcessTree(proc, 'SIGTERM');
     }
   }
 
@@ -1263,10 +1323,8 @@ class MediaEngine extends EventEmitter {
   cancelMedia(taskId) {
     const proc = this.activeProcesses.get(taskId);
     if (proc) {
-      try {
-        proc.kill('SIGKILL');
-      } catch {}
       this.activeProcesses.delete(taskId);
+      this.killProcessTree(proc, 'SIGKILL');
     }
   }
 
@@ -1295,10 +1353,8 @@ class MediaEngine extends EventEmitter {
    * Cleanup any active processes on shutdown
    */
   destroy() {
-    for (const [taskId, proc] of this.activeProcesses.entries()) {
-      try {
-        proc.kill('SIGKILL');
-      } catch {}
+    for (const [, proc] of this.activeProcesses.entries()) {
+      this.killProcessTree(proc, 'SIGKILL', true);
     }
     this.activeProcesses.clear();
   }
